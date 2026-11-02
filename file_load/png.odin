@@ -13,7 +13,7 @@ import "core:c"
 import "core:compress/zlib"
 
 // Set true to log
-when false { 
+when true { 
     png_debugf :: log.debugf
 } else {
     png_debugf :: proc(_: string, _: ..any, location := #caller_location) {}

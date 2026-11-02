@@ -6,6 +6,7 @@ import "core:log"
 import "core:strings"
 import "core:math/linalg"
 import gl "vendor:OpenGL"
+import "base:runtime"
 
 default_shader_program_2d, default_shader_program_3d: Maybe(u32)
 
@@ -312,17 +313,18 @@ create_texture_from_pixmap :: proc(
     gl.GenTextures(1, &tex_id)
     gl.BindTexture(gl.TEXTURE_2D, tex_id)
     // FIXME: needs to know pitch of pixmap
-    // gl.PixelStorei(gl.UNPACK_ALIGNMENT, 8)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    if pixmap.pitch != pixmap.w*pixmap.format.bytes_per_pixel {
+        gl.PixelStorei(gl.UNPACK_ROW_LENGTH, pixmap.pitch/pixmap.format.bytes_per_pixel)
+    }
     tex_format: i32
     pixmap_format: u32
     if pixmap.format.bytes_per_pixel == 1 {
         tex_format = gl.RED
         pixmap_format = gl.RED
-        gl.PixelStorei(gl.UNPACK_ROW_LENGTH, pixmap.pitch)
     } else if pixmap.format.bytes_per_pixel == 4 {
         tex_format = gl.RGBA8
         pixmap_format = gl.BGRA
-        gl.PixelStorei(gl.UNPACK_ROW_LENGTH, pixmap.pitch/4)
     } else {
         log.panicf("Invalid BPP provided (%v)", pixmap.format.bytes_per_pixel)
     }
@@ -347,11 +349,15 @@ create_texture_from_pixmap :: proc(
         gl.GenerateMipmap(gl.TEXTURE_2D)
     }
     gl.BindTexture(gl.TEXTURE_2D, 0)
+    // Restore defaults so later uploads aren't affected
+    gl.PixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
     return tex_id, true
 // }}}
 }
 
 
+// TODO: rename as *_windnow_dims
 projection_mat_from_window_size :: proc "contextless" (window_size: vec2) -> mat4 {
     return linalg.matrix_ortho3d(
         0.0,
