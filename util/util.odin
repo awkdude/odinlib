@@ -21,6 +21,8 @@ Modifier_Key :: enum {
 Color4b :: [4]u8
 
 Input_State :: struct {
+    // If double buffering input, set current input to old input after swap
+    // These only change on event
     using persistent: struct {
         keyboard: Keyboard_State,
         mouse_position: vec2,
@@ -32,6 +34,7 @@ Input_State :: struct {
         mouse_wheel_delta, mouse_delta: vec2,
         mouse_buttons_pressed, mouse_buttons_released: bit_set[Mouse_Button],
         buttons_pressed, buttons_released: bit_set[Gamepad_Button],
+        touchpad_delta: [2]Maybe(vec2f),
     },
     gamepad: Gamepad_State,
 }
@@ -113,18 +116,17 @@ make_pixmap :: proc(
     format: Pixel_Format,
     allocator := context.allocator) -> (Pixmap, bool) #optional_ok
 {
-    ROW_ALIGNMENT :: 16
+    ROW_ALIGNMENT :: 4
 	assert(format.bytes_per_pixel == 1 || format.bytes_per_pixel == 4)
 	pitch := w*format.bytes_per_pixel
-	mod_align := pitch % ROW_ALIGNMENT
-	if mod_align != 0 {
-		pitch += ROW_ALIGNMENT - mod_align
-	}
-    pixels, err := mem.alloc(
-    	(int)(pitch * h),
-     	alignment=ROW_ALIGNMENT,
-      	allocator=allocator
-    )
+    // Overall, I think making pitch aligned is pointless so I'll just weed this out for now
+    when false {
+        mod_align := pitch % ROW_ALIGNMENT
+        if mod_align != 0 {
+            pitch += ROW_ALIGNMENT - mod_align
+        }
+    }
+    pixels, err := mem.alloc((int)(pitch * h), allocator=allocator)
     return Pixmap {
         pixels=pixels,
         w=w,

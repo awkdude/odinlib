@@ -8,6 +8,24 @@ import stbi "vendor:stb/image"
 
 Pixmap :: util.Pixmap
 
+load_images :: proc(
+    paths: [$N]string,
+    pixel_format: util.Pixel_Format,
+    allocator := context.allocator) -> ([N]Pixmap, Maybe(int))
+{
+    pixmaps: [N]Pixmap
+    for path, i in paths {
+        pixmap, load_ok := load_image(path, pixel_format, allocator)
+        if load_ok {
+            pixmaps[i] = pixmap
+        } else {
+            return {}, i
+        }
+    }
+    return pixmaps, nil
+}
+
+// FIXME: use core:image instead of stbi
 load_image :: proc(
     path: string,
     pixel_format: util.Pixel_Format,

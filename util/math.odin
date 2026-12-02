@@ -341,6 +341,16 @@ bit_test :: proc "contextless" (bits: []u8, #any_int bit_idx: uint) -> bool {
     return (bits[byte_idx] & (1 << bit)) != 0
 }
 
+// Returns true if bit array is zeroed
+bit_array_is_clear :: proc "contextless" (bits: []u8) -> bool {
+    for b in bits {
+        if b != 0 {
+            return false
+        }
+    }
+    return true
+}
+
 // Returns 0 if val < period/2 else 1
 // Useful for flashing graphics
 // TODO: Give better name

@@ -1,5 +1,7 @@
 package util
 
+// TODO: maybe move these in gfx package
+
 import "core:os"
 import "core:time"
 import "core:log"
@@ -31,6 +33,21 @@ Source_Shader :: struct {
     userdata: rawptr,
     last_modify_times: [Shader_Type]time.Time,
     on_update_proc: proc(program: u32, userdata: rawptr),
+}
+
+@(deprecated="use gfx version")
+check_source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
+    vertex_modify_time, v_err := os.modification_time_by_path(src_shader.vertex_source_path)
+    if v_err != nil do return .File_Not_Found
+    fragment_modify_time, f_err := os.modification_time_by_path(src_shader.fragment_source_path)
+    if f_err != nil do return .File_Not_Found
+
+    if time.diff(src_shader.last_modify_times[.Vertex], vertex_modify_time) > 0 ||
+        time.diff(src_shader.last_modify_times[.Fragment], fragment_modify_time) > 0
+    {
+        return source_shader_update(src_shader)
+    }
+    return nil
 }
 
 source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
@@ -177,11 +194,13 @@ compile_shader :: proc(type: Shader_Type, source: string) -> (u32, Shader_Error)
     gl.GetShaderiv(shader, gl.COMPILE_STATUS, &success)
     info_log: [512]u8
     if success == 0 {
-        gl.GetShaderInfoLog(shader, size_of(info_log), nil, raw_data(info_log[:]))
+        info_log_len: i32
+        gl.GetShaderInfoLog(shader, size_of(info_log), &info_log_len, raw_data(info_log[:]))
+        log.debug(info_log_len)
         log.errorf(
-            "%v shader: %v",
+            "(%v shader)%v",
             shader_str,
-            transmute(string)info_log[:]
+            transmute(string)info_log[:info_log_len]
         )
         return 0, .Compile_Error
     }
@@ -312,7 +331,6 @@ create_texture_from_pixmap :: proc(
     tex_id: u32
     gl.GenTextures(1, &tex_id)
     gl.BindTexture(gl.TEXTURE_2D, tex_id)
-    // FIXME: needs to know pitch of pixmap
     gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1)
     if pixmap.pitch != pixmap.w*pixmap.format.bytes_per_pixel {
         gl.PixelStorei(gl.UNPACK_ROW_LENGTH, pixmap.pitch/pixmap.format.bytes_per_pixel)
@@ -324,12 +342,19 @@ create_texture_from_pixmap :: proc(
         pixmap_format = gl.RED
     } else if pixmap.format.bytes_per_pixel == 4 {
         tex_format = gl.RGBA8
-        pixmap_format = gl.BGRA
+        switch pixmap.format.layout { 
+        case {r=16,g=8,b=0,a=24}:
+            pixmap_format = gl.BGRA
+        case {r=24,g=16,b=8,a=0}:
+            pixmap_format = gl.RGBA
+        case:
+            panic("Unsupported pixel layout!")
+        }
     } else {
         log.panicf("Invalid BPP provided (%v)", pixmap.format.bytes_per_pixel)
     }
-    min_filter := cast(i32)(gl.LINEAR if tex_options.min_filter_linear else gl.NEAREST)
-    max_filter := cast(i32)(gl.LINEAR if tex_options.max_filter_linear else gl.NEAREST)
+    min_filter := (i32)(gl.LINEAR if tex_options.min_filter_linear else gl.NEAREST)
+    max_filter := (i32)(gl.LINEAR if tex_options.max_filter_linear else gl.NEAREST)
     gl.TexImage2D(
         gl.TEXTURE_2D,
         0,
@@ -357,12 +382,11 @@ create_texture_from_pixmap :: proc(
 }
 
 
-// TODO: rename as *_windnow_dims
-projection_mat_from_window_size :: proc "contextless" (window_size: vec2) -> mat4 {
+projection_matrix_from_window_dims :: proc "contextless" (window_dims: vec2) -> mat4 {
     return linalg.matrix_ortho3d(
         0.0,
-        cast(f32)window_size.x,
-        cast(f32)window_size.y,
+        cast(f32)window_dims.x,
+        cast(f32)window_dims.y,
         0.0,
         -1.0,
         1.0

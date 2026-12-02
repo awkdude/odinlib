@@ -10,7 +10,7 @@ import "core:math"
 import "core:math/bits"
 import "core:log"
 import "core:c"
-import "core:compress/zlib"
+import "core:compress/deflate"
 
 // Set true to log
 when true { 
@@ -82,16 +82,17 @@ load_png :: proc(
     interlace_method := buffer[0x1c]
 
     bytes_per_pixel: i32
-    if color_type == 0 || color_type == 3 {
+    switch color_type {
+    case 0, 3: // Greyscale, Indexed-colour
         bytes_per_pixel = 1
-    } else if color_type == 2 {
+    case 2: // Truecolour
         bytes_per_pixel = 3
-    } else if color_type == 4 {
+    case 4: // Greyscale with alpha
         bytes_per_pixel = 2
-    } else if color_type == 6 {
+    case 6: // Truecolor with alpha
         bytes_per_pixel = 4
     }
-    output_bufsize := uint(width * height * bytes_per_pixel + height)
+    output_bufsize := (uint)(width * height * bytes_per_pixel + height)
     png_debugf(
     "IHDR (13 bytes)\n\tWidth: %d\n\tHeight: %d\n\tBit depth: %d\n\tColor type: " +
            "%s\n\tInterlace method: %d\n",
@@ -119,7 +120,7 @@ load_png :: proc(
     reached_iend := false
     str: [4]u8
     idat_buffer := make([]u8, output_bufsize, allocator)
-    defer delete(idat_buffer)
+    // defer delete(idat_buffer)
     input_offset := 0
     for !reached_iend {
         chunk_length, chunk_type: u32
@@ -184,16 +185,18 @@ load_png :: proc(
         // Skip CRC
         os.seek(file, 4, .Current)
     }
-    output_buffer: bytes.Buffer
-    defer bytes.buffer_destroy(&output_buffer)
+    output_buffer := make([dynamic]u8, allocator)
+    defer delete(output_buffer) // bytes.buffer_destroy(&output_buffer)
     // dest_len := cast(c.ulong)len(output_bytes)
     // zlib_ret := zlib.uncompress(raw_data(output_bytes), &dest_len,
     //     raw_data(idat_buffer), cast(c.ulong)input_offset)
-    zlib.inflate(idat_buffer[:input_offset], &output_buffer)
-    output_bytes := bytes.buffer_to_bytes(&output_buffer)
-    png_unfilter_bytes(output_bytes, width, height, int(bytes_per_pixel))
+    // zlib.inflate(idat_buffer[:input_offset], &output_buffer)
+    compress_err := deflate.inflate_zlib(&output_buffer, idat_buffer[:input_offset])
+    log.assertf(compress_err == nil, "Compression error: %v", compress_err)
+    // output_bytes := bytes.buffer_to_bytes(&output_buffer)
+    png_unfilter_bytes(output_buffer[:], width, height, cast(int)bytes_per_pixel)
     return png_read_pixels(
-    	output_bytes,
+    	output_buffer[:],
      	width,
       	height,
        	color_type,
@@ -247,7 +250,7 @@ png_unfilter_bytes :: proc(
             } else if filter_byte == 2 {
                 png_bytes[byte_i] = byte + top_byte
             } else if filter_byte == 3 {
-                png_bytes[byte_i] = byte + u8((cast(f32)left_byte + cast(f32)top_byte) / 2)
+                png_bytes[byte_i] = byte + (u8)((cast(f32)left_byte + cast(f32)top_byte) / 2)
             } else if filter_byte == 4 {
                 p := cast(i32)left_byte + cast(i32)top_byte - cast(i32)top_left_byte
                 pa := math.abs(p - cast(i32)left_byte)
@@ -260,7 +263,7 @@ png_unfilter_bytes :: proc(
                 } else {
                     pr = cast(i32)top_left_byte
                 }
-                png_bytes[byte_i] = u8((cast(i32)byte + pr) % 256)
+                png_bytes[byte_i] = (u8)((cast(i32)byte + pr) % 256)
             }
             byte_i += 1
             left_byte_i += 1
@@ -271,6 +274,7 @@ png_unfilter_bytes :: proc(
 // }}}
 }
 
+// FIXME: Row doesn't increment by pitch!
 png_read_pixels :: proc(
     png_bytes: []u8,
     width, height: i32,
