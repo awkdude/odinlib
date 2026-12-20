@@ -30,14 +30,20 @@ bKGD :: 0x624b4744
 tIME :: 0x74494d45
 tRNS :: 0x74524e53
 
-color_type_strs := [?]string {
-    "Greyscale",
-    "?",
-    "Truecolour",
-    "Indexed-colour",
-    "Greyscale with alpha",
-    "?",
-    "Truecolour with alpha"
+Color_Type :: enum u8 {
+    Greyscale = 0,
+    Truecolor = 2,
+    Indexed = 3,
+    Greyscale_Alpha = 4,
+    Truecolor_Alpha = 6,
+}
+
+color_type_strs := #sparse [Color_Type]string {
+    .Greyscale="Greyscale",
+    .Truecolor="Truecolour",
+    .Indexed="Indexed-colour",
+    .Greyscale_Alpha="Greyscale with alpha",
+    .Truecolor_Alpha="Truecolour with alpha",
 }
 
 u32_from_be_bytes :: proc (bytes: []u8) -> u32be {
@@ -58,10 +64,64 @@ is_png :: proc(path: string) -> bool {
     return bytes.compare(buffer[:], file_header[:]) == 0
 }
 
-load_png :: proc(
+load_png_rgba :: proc(
     path: string,
     pixel_format: util.Pixel_Format,
-    allocator := context.allocator) -> (util.Pixmap, bool) #optional_ok
+    allocator := context.allocator) -> (pixmap: util.Pixmap, ok: bool) #optional_ok 
+{
+    result := decode_png(path, pixel_format, allocator) or_return
+    defer delete(result.output_bytes)
+    return png_read_pixels(
+        result.output_bytes,
+        result.width,
+        result.height,
+        result.color_type,
+        result.color_lookup_table,
+        result.pixel_format
+    )
+}
+
+load_png_indexed :: proc(
+    path: string,
+    palette: []Color4b = nil,
+    allocator := context.allocator) -> (pixmap: util.Pixmap, ok: bool) #optional_ok
+{
+    /* 
+       FIXME: Refactor code to where the whole png isn't decoded before realizing
+       it's probably the wrong color type
+    */
+    result := decode_png(path, util.DEFAULT_PIXEL_FORMAT, allocator) or_return
+    defer delete(result.output_bytes)
+    log.assertf(result.color_type == .Indexed, "'%v' is not use indexed format!", path)
+    pixmap, ok = util.make_pixmap(result.width, result.height, {bytes_per_pixel=1}, allocator)
+    
+    if palette != nil {
+        copy(palette, result.color_lookup_table)
+    }
+    byte_i := 0
+    row: i32
+    pixels := cast([^]u8)pixmap.pixels
+    for y in 0..<pixmap.h {
+        byte_i += 1
+        for x in 0..<pixmap.w {
+            pixels[row + x] = result.output_bytes[byte_i] 
+            byte_i += 1
+        }
+        row += pixmap.pitch
+    }
+    return
+}
+
+load_png :: proc {
+    load_png_rgba,
+    load_png_indexed,
+}
+
+@(private="file")
+decode_png :: proc(
+    path: string,
+    pixel_format: util.Pixel_Format,
+    allocator := context.allocator) -> (Decode_Result, bool) #optional_ok
 {
     // {{{
     file, open_err := os.open(path)
@@ -78,18 +138,18 @@ load_png :: proc(
     width :=  cast(i32)u32_from_be_bytes(buffer[0x10:0x14])
     height := cast(i32)u32_from_be_bytes(buffer[0x14:0x18])
     bits_per_channel := buffer[0x18]
-    color_type := buffer[0x19]
+    color_type := cast(Color_Type)buffer[0x19]
     interlace_method := buffer[0x1c]
 
     bytes_per_pixel: i32
     switch color_type {
-    case 0, 3: // Greyscale, Indexed-colour
+    case .Greyscale, .Indexed:
         bytes_per_pixel = 1
-    case 2: // Truecolour
+    case .Truecolor: 
         bytes_per_pixel = 3
-    case 4: // Greyscale with alpha
+    case .Greyscale_Alpha: 
         bytes_per_pixel = 2
-    case 6: // Truecolor with alpha
+    case .Truecolor_Alpha:
         bytes_per_pixel = 4
     }
     output_bufsize := (uint)(width * height * bytes_per_pixel + height)
@@ -110,12 +170,8 @@ load_png :: proc(
     // defer delete(output_bytes)
 
     color_lookup_table: []Color4b
-    // TODO: use temp allocator
-    if color_type == 3 {
-    	color_lookup_table = make([]Color4b, 256, allocator)
-    }
-    defer if color_type == 3 {
-    	delete(color_lookup_table)
+    if color_type == .Indexed {
+    	color_lookup_table = make([]Color4b, 256, context.temp_allocator)
     }
     reached_iend := false
     str: [4]u8
@@ -148,7 +204,7 @@ load_png :: proc(
         case tRNS:
             // Discard if not color type is not indexed-color
             png_debugf("Color type: %v", color_type)
-            if color_type != 3 {
+            if color_type != .Indexed {
                 os.seek(file, cast(i64)chunk_length, .Current)
             } else {
                 for i in 0..<chunk_length {
@@ -159,16 +215,17 @@ load_png :: proc(
             r, g, b: u8
             values: [3]u16
 
-            if color_type == 0 || color_type == 4 {
+            switch color_type {
+            case .Greyscale, .Greyscale_Alpha: 
                 os.read_ptr(file, &values, 2)
                 r = cast(u8)bits.to_be_u16(values[0])
                 g, b = r, r
-            } else if color_type == 2 || color_type == 6 {
+            case .Truecolor, .Truecolor_Alpha: 
                 os.read_ptr(file, &values, 6)
                 r = cast(u8)bits.to_be_u16(values[0])
                 g = cast(u8)bits.to_be_u16(values[1])
                 b = cast(u8)bits.to_be_u16(values[2])
-            } else if color_type == 3 {
+            case .Indexed: 
                 idx: u8
                 os.read_ptr(file, &idx, 1)
                 r = color_lookup_table[idx].r
@@ -186,24 +243,29 @@ load_png :: proc(
         os.seek(file, 4, .Current)
     }
     output_buffer := make([dynamic]u8, allocator)
-    defer delete(output_buffer) // bytes.buffer_destroy(&output_buffer)
-    // dest_len := cast(c.ulong)len(output_bytes)
-    // zlib_ret := zlib.uncompress(raw_data(output_bytes), &dest_len,
-    //     raw_data(idat_buffer), cast(c.ulong)input_offset)
-    // zlib.inflate(idat_buffer[:input_offset], &output_buffer)
-    compress_err := deflate.inflate_zlib(&output_buffer, idat_buffer[:input_offset])
+    compress_err := deflate.decompress_zlib_from_bytes(
+        &output_buffer,
+        idat_buffer[:input_offset]
+    )
     log.assertf(compress_err == nil, "Compression error: %v", compress_err)
-    // output_bytes := bytes.buffer_to_bytes(&output_buffer)
     png_unfilter_bytes(output_buffer[:], width, height, cast(int)bytes_per_pixel)
-    return png_read_pixels(
-    	output_buffer[:],
+    return Decode_Result {
+    	output_buffer,
      	width,
       	height,
        	color_type,
         color_lookup_table,
     	pixel_format
-     )
+    }, true
 // }}}
+}
+
+Decode_Result :: struct {
+    output_bytes: [dynamic]u8,
+    width, height: i32,
+    color_type: Color_Type,
+    color_lookup_table: []Color4b,
+    pixel_format: util.Pixel_Format,
 }
 
 png_unfilter_bytes :: proc(
@@ -274,11 +336,13 @@ png_unfilter_bytes :: proc(
 // }}}
 }
 
+// Converts output bytes to RGBA pixmap (with specified pixel layout)
+// output_bytes is delete here
 // FIXME: Row doesn't increment by pitch!
 png_read_pixels :: proc(
-    png_bytes: []u8,
+    png_bytes: [dynamic]u8,
     width, height: i32,
-    color_type: u8,
+    color_type: Color_Type,
     color_lookup_table: []Color4b,
     pixel_format: util.Pixel_Format) -> (util.Pixmap, bool)
 {
@@ -292,7 +356,7 @@ png_read_pixels :: proc(
     row: i32
     pixels := cast([^]ColorU32)pixmap.pixels
     switch color_type {
-    case 0:
+    case .Greyscale:
         for y in 0..<pixmap.h {
             byte_i += 1
             for x in 0..<pixmap.w {
@@ -305,11 +369,11 @@ png_read_pixels :: proc(
             }
             row += pixmap.w
         }
-    case 4:
+    case .Greyscale_Alpha:
         for y in 0..<pixmap.h {
             byte_i += 1
             for x in 0..<pixmap.w {
-                color.r = png_bytes[byte_i]
+            color.r = png_bytes[byte_i]
                 color.g = png_bytes[byte_i]
                 color.b = png_bytes[byte_i]
                 color.a = png_bytes[byte_i + 1]
@@ -318,7 +382,7 @@ png_read_pixels :: proc(
             }
             row += pixmap.w
         }
-    case 2:
+    case .Truecolor:
         for y in 0..<pixmap.h {
             byte_i += 1
             for x in 0..<pixmap.w {
@@ -331,7 +395,7 @@ png_read_pixels :: proc(
             }
             row += pixmap.w
         }
-    case 6:
+    case .Truecolor_Alpha:
         for y in 0..<pixmap.h {
             byte_i += 1
             for x in 0..<pixmap.w {
@@ -344,7 +408,7 @@ png_read_pixels :: proc(
             }
             row += pixmap.w
         }
-    case 3:
+    case .Indexed:
         for y in 0..<pixmap.h {
             byte_i += 1
             for x in 0..<pixmap.w {

@@ -116,16 +116,8 @@ make_pixmap :: proc(
     format: Pixel_Format,
     allocator := context.allocator) -> (Pixmap, bool) #optional_ok
 {
-    ROW_ALIGNMENT :: 4
 	assert(format.bytes_per_pixel == 1 || format.bytes_per_pixel == 4)
 	pitch := w*format.bytes_per_pixel
-    // Overall, I think making pitch aligned is pointless so I'll just weed this out for now
-    when false {
-        mod_align := pitch % ROW_ALIGNMENT
-        if mod_align != 0 {
-            pitch += ROW_ALIGNMENT - mod_align
-        }
-    }
     pixels, err := mem.alloc((int)(pitch * h), allocator=allocator)
     return Pixmap {
         pixels=pixels,

@@ -50,6 +50,7 @@ check_source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
     return nil
 }
 
+// TODO: DO NOT use a default shader on fail
 source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
     // {{{
     if src_shader.vertex_source_path == "" {
@@ -218,8 +219,7 @@ shader_uniform_int :: #force_inline proc(shader: u32, name: cstring, #any_int v:
     gl.Uniform1i(location(shader, name), v)
 }
 
-// @(private)
-// shader_uniform_uint :: #force_inline proc(shader: u32, name: string, v: u32) {
+// shader_uniform_uint :: #force_inline proc(shader: u32, name: cstring, v: u32) {
 //     gl.Uniform1ui(location(shader, name), v)
 // }
 
@@ -246,7 +246,8 @@ shader_uniform_vec4 :: #force_inline proc(shader: u32, name: cstring, v: [4]f32)
 }
 
 @(private)
-shader_uniform_mat3 :: #force_inline proc(shader: u32, name: cstring, m: ^matrix[3, 3]f32) {
+shader_uniform_mat3 :: #force_inline proc(shader: u32, name: cstring, m: ^matrix[3, 3]f32) 
+{
     gl.UniformMatrix3fv(
         location(shader, name),
         1,
@@ -256,7 +257,8 @@ shader_uniform_mat3 :: #force_inline proc(shader: u32, name: cstring, m: ^matrix
 }
 
 @(private)
-shader_uniform_mat4 :: #force_inline proc(shader: u32, name: cstring, m: ^matrix[4, 4]f32) {
+shader_uniform_mat4 :: #force_inline proc(shader: u32, name: cstring, m: ^matrix[4, 4]f32) 
+{
     gl.UniformMatrix4fv(
         location(shader, name),
         1,
@@ -318,6 +320,7 @@ default_fragment_shader := "#version 330 core\nout vec4 frag_color;void main() {
 // }}}
 
 Texture_Options :: struct {
+    indexed: bool,
     min_filter_linear, max_filter_linear: bool,
     generate_mipmap: bool,
 }
@@ -338,7 +341,7 @@ create_texture_from_pixmap :: proc(
     tex_format: i32
     pixmap_format: u32
     if pixmap.format.bytes_per_pixel == 1 {
-        tex_format = gl.RED
+        tex_format = gl.R8UI if tex_options.indexed else gl.RED
         pixmap_format = gl.RED
     } else if pixmap.format.bytes_per_pixel == 4 {
         tex_format = gl.RGBA8
