@@ -10,8 +10,6 @@ import "core:math/linalg"
 import gl "vendor:OpenGL"
 import "base:runtime"
 
-default_shader_program_2d, default_shader_program_3d: Maybe(u32)
-
 Source_Shader :: struct {
     /* TODO:
     using source: #raw_union {
@@ -27,19 +25,17 @@ Source_Shader :: struct {
         String,
     },
     */
-    vertex_source_path, fragment_source_path: string,
+    source_paths: [Shader_Type]string,
     program: u32,
-    use_2d_default: bool,
     userdata: rawptr,
     last_modify_times: [Shader_Type]time.Time,
     on_update_proc: proc(program: u32, userdata: rawptr),
 }
 
-@(deprecated="use gfx version")
 check_source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
-    vertex_modify_time, v_err := os.modification_time_by_path(src_shader.vertex_source_path)
+    vertex_modify_time, v_err := os.modification_time_by_path(src_shader.source_paths[.Vertex])
     if v_err != nil do return .File_Not_Found
-    fragment_modify_time, f_err := os.modification_time_by_path(src_shader.fragment_source_path)
+    fragment_modify_time, f_err := os.modification_time_by_path(src_shader.source_paths[.Fragment])
     if f_err != nil do return .File_Not_Found
 
     if time.diff(src_shader.last_modify_times[.Vertex], vertex_modify_time) > 0 ||
@@ -50,46 +46,31 @@ check_source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
     return nil
 }
 
-// TODO: DO NOT use a default shader on fail
 source_shader_update :: proc(src_shader: ^Source_Shader) -> Shader_Error {
     // {{{
-    if src_shader.vertex_source_path == "" {
+    if src_shader.source_paths[.Vertex] == "" {
         log.errorf("No vertex shader source path!")
         return .No_Source_Path
     }
-    if src_shader.fragment_source_path == "" {
+    if src_shader.source_paths[.Fragment] == "" {
         log.errorf("No fragment shader source path!")
         return .No_Source_Path
     }
     new_program, err := shader_program_from_file(
-        src_shader.vertex_source_path,
-        src_shader.fragment_source_path,
+        src_shader.source_paths[.Vertex],
+        src_shader.source_paths[.Fragment],
     )
     if err == nil {
         if src_shader.program != 0 && gl.IsProgram(src_shader.program) {
             gl.DeleteProgram(src_shader.program)
             src_shader.program = 0
-            src_shader.last_modify_times[.Vertex], _ = os.modification_time_by_path(src_shader.vertex_source_path)
-            src_shader.last_modify_times[.Fragment], _ = os.modification_time_by_path(src_shader.fragment_source_path)
+            src_shader.last_modify_times[.Vertex], _ = os.modification_time_by_path(src_shader.source_paths[.Vertex])
+            src_shader.last_modify_times[.Fragment], _ = os.modification_time_by_path(src_shader.source_paths[.Fragment])
         }
         src_shader.program = new_program
         if src_shader.on_update_proc != nil {
             gl.UseProgram(src_shader.program)
             src_shader.on_update_proc(src_shader.program, src_shader.userdata)
-        }
-    } else {
-        if src_shader.program == 0 || !gl.IsProgram(src_shader.program) {
-            log.debugf(
-                "Using default %v shader",
-                "2d" if src_shader.use_2d_default else "3d"
-            )
-            if src_shader.use_2d_default {
-                src_shader.program = get_default_program_2d()
-            } else {
-                src_shader.program = get_default_program_3d()
-            }
-        } else {
-            log.debug("Using current shader program")
         }
     }
     return err
@@ -278,46 +259,6 @@ shader_uniform :: proc{
     shader_uniform_vec3,
     shader_uniform_vec4,
 }
-
-// default shaders {{{
-@(private)
-get_default_program_2d :: proc() -> u32 {
-    program: u32
-    if default_program, ok := default_shader_program_2d.?; ok {
-        program = default_program
-    } else {
-        new_program, err := shader_program_from_source(
-            default_vertex_shader_2d,
-            default_fragment_shader,
-        )
-        assert(err == nil)
-        program = new_program
-    }
-    return program
-}
-
-@(private)
-get_default_program_3d :: proc() -> u32 {
-    program: u32
-    if default_program, ok := default_shader_program_3d.?; ok {
-        program = default_program
-    } else {
-        new_program, err := shader_program_from_source(
-            default_vertex_shader_3d,
-            default_fragment_shader,
-        )
-        assert(err == nil)
-        program = new_program
-    }
-    return program
-}
-
-default_vertex_shader_2d := "#version 330 core\n layout (location = 0) in vec2 a_pos; uniform mat4 u_proj; void main() { gl_Position = u_proj * vec4(a_pos, 1.0); }"
-
-default_vertex_shader_3d := "#version 330 core\nlayout (location = 0) in vec3 a_pos; uniform mat4 u_proj, u_view, u_model; void main() { gl_Position = u_proj * u_view * u_model * vec4(a_pos, 1.0); } "
-
-default_fragment_shader := "#version 330 core\nout vec4 frag_color;void main() {frag_color = vec4(1.0);}"
-// }}}
 
 Texture_Options :: struct {
     indexed: bool,
